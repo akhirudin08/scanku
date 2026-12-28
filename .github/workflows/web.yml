@@ -1,0 +1,71 @@
+name: Deploy Web
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: wasm32-unknown-unknown }
+      - uses: taiki-e/install-action@v2
+        with: { tool: wasm-pack }
+      - name: Siapkan kode web
+        run: |
+          mkdir -p web/src site
+          cat > web/Cargo.toml <<'TOML'
+          [package]
+          name = "scanku_web"
+          version = "0.1.0"
+          edition = "2021"
+          [lib]
+          crate-type = ["cdylib"]
+          [dependencies]
+          wasm-bindgen = "0.2"
+          image = { version = "0.25", default-features = false, features = ["jpeg"] }
+          base64 = "0.22"
+          [workspace]
+          TOML
+          echo 'use wasm_bindgen::prelude::*;' > web/src/lib.rs
+          sed -e '/^#\[cfg_attr(mobile/,$d' \
+              -e 's/^#\[tauri::command\]/#[wasm_bindgen]/' \
+              -e 's/^async fn /pub fn /' \
+              -e 's/corners: Vec<(f32, f32)>/corners: Vec<f32>/' \
+              -e 's/corners.len() != 4/corners.len() != 8/' \
+              -e 's/&corners)/\&corners.chunks(2).map(|c| (c[0], c[1])).collect::<Vec<_>>())/' \
+              src-tauri/src/lib.rs >> web/src/lib.rs
+          cat > shim.html <<'HTML'
+          <script type="module">
+          import init, { process, make_pdf } from './pkg/scanku_web.js';
+          const ready = init();
+          window.__TAURI__ = {
+            core: { invoke: async (cmd, a) => {
+              await ready;
+              return cmd === 'process'
+                ? process(a.data, Float32Array.from(a.corners.flat()), a.rotate, a.filter)
+                : make_pdf(a.pages);
+            } },
+            dialog: { save: async o => o.defaultPath },
+            fs: { writeFile: async (name, bytes) => {
+              const link = document.createElement('a');
+              link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+              link.download = name;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+            } }
+          };
+          </script>
+          HTML
+          sed '/^<script>$/e cat shim.html' ui/index.html > site/index.html
+      - run: wasm-pack build web --release --target web --out-dir ../site/pkg
+      - run: rm -f site/pkg/.gitignore
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: deploy
+        uses: actions/deploy-pages@v4
