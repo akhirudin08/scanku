@@ -1,0 +1,113 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Scanku</title>
+<style>
+:root{--bg:#20262b;--panel:#2d353b;--ink:#f3f6f4;--mark:#ffd43b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+h1{margin:0 0 12px;font-size:24px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button,.btn,select{flex:1;min-height:48px;border:0;border-radius:8px;background:var(--panel);color:var(--ink);font:inherit;padding:0 14px;display:flex;align-items:center;justify-content:center}
+.main{background:var(--mark);color:#20262b;font-weight:700}
+input[type=file]{display:none}
+#editor{display:none}
+#stage{position:relative;margin:0 14px;touch-action:none}
+canvas{width:100%;display:block}
+#pages{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.page{position:relative}.page img{width:100%;background:#fff}
+.page div{display:flex;gap:4px}.page button{min-height:36px}
+#msg{min-height:24px;color:var(--mark)}
+</style></head><body>
+<h1>Scanku</h1>
+<div id="home">
+  <div class="row">
+    <label class="btn main">Foto dokumen<input type="file" accept="image/*" capture="environment"></label>
+    <label class="btn">Ambil dari galeri<input type="file" accept="image/*"></label>
+  </div>
+  <div id="pages"></div>
+  <div class="row"><button id="pdf" class="main">Simpan PDF</button></div>
+</div>
+<div id="editor">
+  <p>Geser 4 titik kuning ke sudut kertas.</p>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <div class="row">
+    <button id="left">Putar kiri</button><button id="right">Putar kanan</button>
+    <select id="filter"><option value="asli">Warna asli</option><option value="terang" selected>Cerahkan</option><option value="abu">Abu-abu</option><option value="hp">Hitam putih</option></select>
+  </div>
+  <div class="row"><button id="cancel">Batal</button><button id="ok" class="main">Tambah halaman</button></div>
+</div>
+<p id="msg" role="status"></p>
+<script>
+const $=id=>document.getElementById(id), cv=$('cv'), g=cv.getContext('2d');
+const pages=[]; let img, corners, rot=0, drag=-1;
+const say=t=>$('msg').textContent=t;
+const show=edit=>{$('editor').style.display=edit?'block':'none';$('home').style.display=edit?'none':'block';};
+
+document.querySelectorAll('input[type=file]').forEach(inp=>inp.onchange=()=>{
+  const f=inp.files[0]; if(!f) return;
+  const i=new Image();
+  i.onload=()=>{
+    const s=Math.min(1,2000/Math.max(i.width,i.height));
+    img=document.createElement('canvas'); img.width=i.width*s; img.height=i.height*s;
+    img.getContext('2d').drawImage(i,0,0,img.width,img.height);
+    URL.revokeObjectURL(i.src);
+    corners=[[.05,.05],[.95,.05],[.95,.95],[.05,.95]]; rot=0; say(''); show(true); draw();
+  };
+  i.onerror=()=>say('Gambar tidak bisa dibuka. Pilih JPG atau PNG.');
+  i.src=URL.createObjectURL(f); inp.value='';
+});
+
+function draw(){
+  cv.width=img.width; cv.height=img.height; g.drawImage(img,0,0);
+  const p=corners.map(([x,y])=>[x*cv.width,y*cv.height]), r=cv.width/cv.clientWidth||1;
+  g.strokeStyle=g.fillStyle='#ffd43b'; g.lineWidth=3*r;
+  g.beginPath(); p.forEach(q=>g.lineTo(...q)); g.closePath(); g.stroke();
+  p.forEach(q=>{g.beginPath();g.arc(...q,12*r,0,7);g.fill();});
+}
+const at=e=>{const b=cv.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top,b];};
+$('stage').onpointerdown=e=>{
+  const [x,y,b]=at(e);
+  const d=corners.map(c=>Math.hypot(c[0]*b.width-x,c[1]*b.height-y));
+  drag=d.indexOf(Math.min(...d)); $('stage').setPointerCapture(e.pointerId);
+};
+$('stage').onpointermove=e=>{
+  if(drag<0) return; const [x,y,b]=at(e), lim=v=>Math.max(0,Math.min(1,v));
+  corners[drag]=[lim(x/b.width),lim(y/b.height)]; draw();
+};
+$('stage').onpointerup=$('stage').onpointercancel=()=>drag=-1;
+
+function turn(d){ rot=(rot+d)%360; say('Hasil akan diputar '+rot+'°'); }
+$('left').onclick=()=>turn(270); $('right').onclick=()=>turn(90);
+$('cancel').onclick=()=>show(false);
+$('ok').onclick=async()=>{
+  $('ok').disabled=true; say('Memproses…');
+  try{
+    pages.push(await window.__TAURI__.core.invoke('process',{data:img.toDataURL('image/jpeg',.9),corners,rotate:rot,filter:$('filter').value}));
+    show(false); render(); say(pages.length+' halaman');
+  }catch(e){say('Gagal memproses: '+e);}
+  $('ok').disabled=false;
+};
+function render(){
+  $('pages').innerHTML='';
+  pages.forEach((src,n)=>{
+    const d=document.createElement('div'); d.className='page';
+    d.innerHTML=`<img alt="Halaman ${n+1}" src="${src}"><div><button aria-label="Naikkan urutan">◀</button><button>Hapus</button></div>`;
+    const [up,del]=d.querySelectorAll('button');
+    up.onclick=()=>{if(n){[pages[n-1],pages[n]]=[pages[n],pages[n-1]];render();}};
+    del.onclick=()=>{pages.splice(n,1);render();};
+    $('pages').append(d);
+  });
+}
+$('pdf').onclick=async()=>{
+  if(!pages.length) return say('Tambah minimal 1 halaman dulu.');
+  const T=window.__TAURI__;
+  try{
+    const path=await T.dialog.save({defaultPath:'scan-'+Date.now()+'.pdf',filters:[{name:'PDF',extensions:['pdf']}]});
+    if(!path) return;
+    say('Menyimpan…');
+    const bytes=await T.core.invoke('make_pdf',{pages});
+    await T.fs.writeFile(path,new Uint8Array(bytes));
+    say('PDF tersimpan.');
+  }catch(e){say('Gagal menyimpan: '+e);}
+};
+</script></body></html>

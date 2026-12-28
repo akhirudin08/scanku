@@ -1,0 +1,12 @@
+{
+  "productName": "Scanku",
+  "version": "0.1.0",
+  "identifier": "id.scanku.app",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Scanku" }],
+    "security": { "csp": null }
+  },
+  "bundle": { "active": true, "icon": ["icons/icon.png"] }
+}
