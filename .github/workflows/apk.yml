@@ -13,6 +13,7 @@ jobs:
       - name: Build
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+                    sudo apt-get update && sudo apt-get install -y imagemagick
           convert -size 1024x1024 xc:'#ffd43b' PNG32:icon.png
           cargo tauri icon icon.png
           cargo tauri android init
